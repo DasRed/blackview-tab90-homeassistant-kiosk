@@ -2,7 +2,8 @@ name: Build Kite
 
 # Builds the patched Kite AOS APK (tools/build-kite.sh) from upstream + kite/patches.
 #  - pull request: unsigned test build, kept as an artifact (3 days)
-#  - push a kite-* tag: signed build, published as a GitHub release (this is what setup.sh downloads)
+#  - push to main: signed build, published as release kite-<KITE_VERSION> (this is what setup.sh downloads);
+#    if that release already exists, the build is kept as an artifact only
 #  - manual: signed build, optionally published as a release
 #
 # Secrets for signing (same key as before, otherwise adb install -r fails on existing tablets):
@@ -10,7 +11,8 @@ name: Build Kite
 #  KITE_KEY_ALIAS        key alias
 #  KITE_KEY_PASSWORD     password of keystore and key
 #
-# The tag must match KITE_VERSION in kite/version.env: kite-<KITE_VERSION>, e.g. kite-2.3.0-dasred.5
+# Release and tag are named after KITE_VERSION in kite/version.env: kite-<KITE_VERSION>, e.g. kite-2.3.0-dasred.5.
+# A new release therefore needs a new KITE_VERSION.
 
 on:
   pull_request:
@@ -19,8 +21,12 @@ on:
       - tools/build-kite.sh
       - .github/workflows/build-kite.yml
   push:
-    tags:
-      - "kite-*"
+    branches:
+      - main
+    paths:
+      - kite/**
+      - tools/build-kite.sh
+      - .github/workflows/build-kite.yml
   workflow_dispatch:
     inputs:
       release:
@@ -42,21 +48,26 @@ jobs:
         id: v
         env:
           EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
           INPUT_RELEASE: ${{ inputs.release }}
         run: |
-              . kite/version.env
-              tag="kite-$KITE_VERSION"
-              case "$EVENT" in
-                push)
-                  [ "$GITHUB_REF_NAME" = "$tag" ] || { echo "Tag $GITHUB_REF_NAME does not match kite/version.env ($tag)"; exit 1; }
-                  release=true; sign=true ;;
-                workflow_dispatch) release="$INPUT_RELEASE"; sign=true ;;
-                *)                 release=false; sign=false ;;
-              esac
-              echo "tag=$tag" >> "$GITHUB_OUTPUT"
-              echo "version=$KITE_VERSION" >> "$GITHUB_OUTPUT"
-              echo "release=$release" >> "$GITHUB_OUTPUT"
-              echo "sign=$sign" >> "$GITHUB_OUTPUT"
+          . kite/version.env
+          tag="kite-$KITE_VERSION"
+          case "$EVENT" in
+            push)              release=true;            sign=true ;;
+            workflow_dispatch) release="$INPUT_RELEASE"; sign=true ;;
+            *)                 release=false;           sign=false ;;
+          esac
+          if [ "$release" = "true" ] && gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::notice::Release $tag already exists – bump KITE_VERSION in kite/version.env for a new release. Building as an artifact only."
+            release=false
+          fi
+          {
+            echo "tag=$tag"
+            echo "version=$KITE_VERSION"
+            echo "release=$release"
+            echo "sign=$sign"
+          } >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-java@v4
         with:
@@ -68,9 +79,9 @@ jobs:
         env:
           KEYSTORE: ${{ secrets.KITE_KEYSTORE_BASE64 }}
         run: |
-              [ -n "$KEYSTORE" ] || { echo "Secret KITE_KEYSTORE_BASE64 is missing"; exit 1; }
-              echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/kite-release.p12"
-              echo "KITE_KEYSTORE=$RUNNER_TEMP/kite-release.p12" >> "$GITHUB_ENV"
+          [ -n "$KEYSTORE" ] || { echo "Secret KITE_KEYSTORE_BASE64 is missing"; exit 1; }
+          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/kite-release.p12"
+          echo "KITE_KEYSTORE=$RUNNER_TEMP/kite-release.p12" >> "$GITHUB_ENV"
 
       - name: Build APK
         env:
@@ -80,9 +91,9 @@ jobs:
 
       - name: Result
         run: |
-              rm -f "$RUNNER_TEMP/kite-release.p12"
-              ls -l out
-              cat out/SHA256SUMS
+          rm -f "$RUNNER_TEMP/kite-release.p12"
+          ls -l out
+          cat out/SHA256SUMS
 
       - name: Upload artifact
         if: steps.v.outputs.release != 'true'
@@ -100,18 +111,18 @@ jobs:
           TAG: ${{ steps.v.outputs.tag }}
           VERSION: ${{ steps.v.outputs.version }}
         run: |
-              . kite/version.env
-              {
-                echo "Kite AOS $VERSION for the Blackview Tab90, built from commit $GITHUB_SHA."
-                echo
-                echo "- Upstream: Kite AOS $KITE_TAG ($KITE_REPO)"
-                echo "- Patches: $(ls kite/patches | tr '\n' ' ')"
-                echo "- Flavor foss/mobile, release, arm64 only"
-                echo
-                echo "Install with \`./setup.sh\` – the script downloads this release by itself."
-                echo
-                echo '```'
-                cat out/SHA256SUMS
-                echo '```'
-              } > notes.md
-              gh release create "$TAG" out/* --target "$GITHUB_SHA" --title "Kite $VERSION" --notes-file notes.md
+          . kite/version.env
+          {
+            echo "Kite AOS $VERSION for the Blackview Tab90, built from commit $GITHUB_SHA."
+            echo
+            echo "- Upstream: Kite AOS $KITE_TAG ($KITE_REPO)"
+            echo "- Patches: $(cd kite/patches && printf '%s ' *.patch)"
+            echo "- Flavor foss/mobile, release, arm64 only"
+            echo
+            echo "Install with \`./setup.sh\` – the script downloads this release by itself."
+            echo
+            echo '```'
+            cat out/SHA256SUMS
+            echo '```'
+          } > notes.md
+          gh release create "$TAG" out/* --target "$GITHUB_SHA" --title "Kite $VERSION" --notes-file notes.md

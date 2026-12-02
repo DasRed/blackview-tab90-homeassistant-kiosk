@@ -75,7 +75,7 @@ baut die APK in drei Fällen:
 | Auslöser                                      | Ergebnis                                      |
 |-----------------------------------------------|-----------------------------------------------|
 | Pull Request mit Änderungen an `kite/` oder am Build-Skript | unsignierte APK als Artefakt, 3 Tage |
-| Tag `kite-<KITE_VERSION>` gepusht             | signierte APK als GitHub-Release              |
+| Push auf `main` mit Änderungen an `kite/` oder am Build-Skript | signierte APK als Release `kite-<KITE_VERSION>`; gibt es das Release schon, nur als Artefakt |
 | Manuell (Actions → Build Kite → Run workflow) | signiert, wahlweise als Release               |
 
 Zum Signieren braucht das Repo drei Secrets:
@@ -94,15 +94,10 @@ gh secret set KITE_KEY_PASSWORD --repo DasRed/blackview-tab90-homeassistant-kios
 
 ## Neue Version veröffentlichen
 
-1. Patch in `kite/patches/` ergänzen oder ändern, `KITE_VERSION` in `kite/version.env` hochzählen
-   (z. B. `2.3.0-dasred.6`), per Pull Request einbringen. Der Workflow baut zur Probe.
-2. Nach dem Merge den Tag setzen:
-
-```bash
-git tag kite-2.3.0-dasred.6
-git push origin kite-2.3.0-dasred.6
-```
-
+1. Patch in `kite/patches/` ergänzen oder ändern und `KITE_VERSION` in `kite/version.env` hochzählen
+   (z. B. `2.3.0-dasred.6`). Im Pull Request baut der Workflow zur Probe.
+2. Auf `main` baut der Workflow signiert und veröffentlicht das Release `kite-2.3.0-dasred.6` samt Tag. Ohne neue
+   `KITE_VERSION` gibt es kein neues Release, der Build landet dann nur als Artefakt.
 3. `setup.sh` lädt die neue Version beim nächsten Lauf. Auf schon eingerichteten Tablets reicht
    `adb install -r apk/kite-aos-<version>-arm64.apk`.
 
