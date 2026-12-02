@@ -1,0 +1,8 @@
+.DS_Store
+.idea/
+.cache/
+out/
+logs/
+apk/
+kite.env
+/kite-release.p12

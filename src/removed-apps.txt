@@ -1,0 +1,147 @@
+# Blackview Tab90 WiFi (stock Android 15, build Tab_90_WiFi_EEA_Q30_V1.0_A15_01_20250311V07)
+# Apps that setup.sh removes with "pm uninstall -k --user 0".
+#
+# - The APKs stay on the (locked) system partition, they are only removed for user 0.
+#   Undo: ./setup.sh --restore (while the tablet still boots) or a factory reset.
+# - One line = one package, everything after "#" is a comment.
+# - Deliberately NOT in this list (needed):
+#     com.google.android.webview         WebView for the Home Assistant dashboard
+#     com.google.android.documentsui     file picker (Kite: import configuration)
+#     com.google.android.sdksandbox      without it system_server crashes on every boot (boot loop,
+#                                        only a factory reset helps)
+#     com.google.android.permissioncontroller, com.google.android.packageinstaller, com.google.android.ext.*
+#                                        Android core modules (permissions, installation)
+#     com.android.phone, com.android.providers.*, com.unisoc.*   telephony/system services (crash risk)
+#     com.google.android.inputmethod.latin  keyboard (login, Wi-Fi password)
+#     com.google.android.apps.wellbeing  without Digital Wellbeing the Settings app crashes (provider missing)
+#     com.blackview.launcher             removed in step 5 once Kite is the home screen
+#     com.android.settings, com.android.systemui, com.unisoc.android.wifi, ...
+
+# ----------------------------------------------------------------------------- Google apps
+com.android.vending                         # Play Store: no more automatic updates (a WebView update kills the kiosk app)
+com.android.chrome                          # Chrome (the WebView is a separate package)
+com.google.android.googlequicksearchbox     # Google app / search
+com.google.android.apps.googleassistant     # Assistant
+com.google.android.apps.docs                # Drive
+com.google.android.apps.maps                # Maps
+com.google.android.apps.photos              # Photos
+com.google.android.apps.tachyon             # Meet
+com.google.android.apps.youtube.music       # YouTube Music
+com.google.android.youtube                  # YouTube
+com.google.android.videos                   # Google TV
+com.google.android.gm                       # Gmail
+com.google.android.keep                     # Keep
+com.google.android.calendar                 # Calendar
+com.google.android.contacts                 # Contacts
+com.google.android.apps.nbu.files           # Files by Google
+com.google.android.apps.adm                 # Find My Device
+com.google.android.apps.turbo               # Device Health Services (adaptive battery)
+com.google.android.apps.restore             # data restore
+com.google.android.apps.setupwizard.searchselector  # search engine choice (EU)
+com.google.android.apps.carrier.carrierwifi # carrier Wi-Fi
+com.google.ambient.streaming                # cross-device services
+com.google.android.as                       # Android System Intelligence
+com.google.android.as.oss                   # Private Compute Services
+com.google.android.gms.location.history     # location history
+com.google.android.gms.supervision          # Family Link
+com.google.android.feedback                 # feedback
+com.google.android.contactkeys              # contact key verification
+com.google.android.marvin.talkback          # TalkBack
+com.google.android.accessibility.switchaccess  # Switch Access
+com.google.android.tag                      # NFC tags
+com.google.android.printservice.recommendation  # print service recommendations
+
+# ----------------------------------------------------------------------------- Google services (core)
+# Kite (FOSS) and the WebView do not need Google services.
+com.google.android.gms                      # Play services
+com.google.android.gsf                      # Google Services Framework
+com.google.android.setupwizard              # setup wizard (not needed after setup)
+com.google.android.partnersetup             # partner setup
+com.google.android.onetimeinitializer       # one-time initializer
+com.google.android.gmsintegration           # GMS integration (EEA)
+com.google.android.configupdater            # config updates
+com.google.android.tts                      # text-to-speech
+com.google.android.verifier                 # app verification
+com.google.mainline.telemetry               # telemetry
+com.google.mainline.adservices              # ad services
+com.google.android.adservices.api           # ad services
+com.google.android.ondevicepersonalization.services  # personalization
+com.google.android.federatedcompute         # federated learning
+com.google.android.healthconnect.controller # Health Connect
+com.google.android.health.connect.backuprestore      # Health Connect backup
+com.google.android.hotspot2.osulogin        # Hotspot 2.0 login
+
+# ----------------------------------------------------------------------------- Blackview
+com.blackview.apkupgrade                    # vendor app updater
+com.blackview.applock                       # app lock
+com.blackview.appsedge                      # edge panel
+com.blackview.artorial.client               # SmartArt
+com.blackview.commuservice                  # DKOnlineLog (telemetry)
+com.blackview.cplog                         # log copy
+com.blackview.easytrans                     # data transfer
+com.blackview.filetrans                     # file transfer
+com.blackview.helper                        # help
+com.blackview.pcmode.uiservice              # PC mode
+com.blackview.powersavemode                 # power saving mode
+com.blackview.radioservice                  # DKRadioService
+com.blackview.systemmanager                 # system manager (kills background apps)
+com.blackview.themepicker                   # themes
+com.blackview.userfeedback                  # feedback
+com.blackview.wallpaperpicker               # wallpapers
+com.blackview.weather                       # weather
+
+# ----------------------------------------------------------------------------- firmware update / factory tests
+com.incar.update                            # firmware update (OTA) -> the system stays on the tested version
+com.incar.agingmode                         # burn-in test (factory)
+com.sprd.engineermode                       # engineer mode
+com.sprd.logmanager                         # log manager
+com.sprd.validationtools                    # factory test
+com.sprd.cameracalibration                  # camera calibration
+com.sprd.camta                              # camera test
+com.sprd.uasetting                          # user agent setting
+com.spreadtrum.sgps                         # GPS test
+com.sprd.powersavemodelauncher              # ultra power saving launcher
+com.sprd.omacp                              # OMA provisioning (SMS)
+com.tencent.soter.soterserver               # Tencent SOTER (fingerprint payment)
+org.ifaa.aidl.manager                       # IFAA (fingerprint payment)
+
+# ----------------------------------------------------------------------------- AOSP / Unisoc apps
+com.android.calculator2                     # calculator
+com.android.camera2                         # camera
+com.android.DeviceAsWebcam                  # tablet as webcam
+com.android.deskclock                       # clock
+com.android.fmradio                         # FM radio
+com.android.gallery3d                       # gallery
+com.sprd.providers.photos                   # gallery provider
+com.android.soundrecorder                   # recorder
+com.android.musicfx                         # audio effects
+com.android.dreams.basic                    # screen saver
+com.android.dreams.phototable               # screen saver
+com.android.wallpaper.livepicker            # live wallpapers
+com.android.egg                             # easter egg
+com.android.bookmarkprovider                # bookmarks
+com.android.providers.partnerbookmarks      # partner bookmarks
+com.android.partnerbrowsercustomizations.example  # browser start page
+com.android.bips                            # print service
+com.android.bluetoothmidiservice            # Bluetooth MIDI
+com.android.dynsystem                       # Dynamic System Updates
+com.android.avatarpicker                    # profile pictures
+com.android.emergency                       # emergency information
+com.android.calllogbackup                   # call log backup
+com.android.smspush                         # WAP push
+com.android.simappdialog                    # SIM dialog
+com.android.imsserviceentitlement           # IMS (Wi-Fi calling)
+com.android.systemui.accessibility.accessibilitymenu  # accessibility menu
+com.android.printspooler                    # print spooler
+com.android.providers.calendar              # calendar storage
+com.android.wallpaperbackup                 # wallpaper backup
+com.android.wallpapercropper                # wallpaper cropper
+com.android.devicediagnostics               # device diagnostics
+com.android.traceur                         # system tracing
+com.android.ons                             # mobile network selection
+com.android.carrierdefaultapp               # carrier default app
+com.android.htmlviewer                      # HTML viewer (licenses)
+com.android.cameraextensions                # camera extensions
+com.android.localtransport                  # backup
+com.android.backupconfirm                   # backup confirmation
+com.android.sharedstoragebackup             # backup

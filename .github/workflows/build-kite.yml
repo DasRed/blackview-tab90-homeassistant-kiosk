@@ -1,0 +1,117 @@
+name: Build Kite
+
+# Builds the patched Kite AOS APK (tools/build-kite.sh) from upstream + kite/patches.
+#  - pull request: unsigned test build, kept as an artifact (3 days)
+#  - push a kite-* tag: signed build, published as a GitHub release (this is what setup.sh downloads)
+#  - manual: signed build, optionally published as a release
+#
+# Secrets for signing (same key as before, otherwise adb install -r fails on existing tablets):
+#  KITE_KEYSTORE_BASE64  PKCS12 keystore, base64 encoded
+#  KITE_KEY_ALIAS        key alias
+#  KITE_KEY_PASSWORD     password of keystore and key
+#
+# The tag must match KITE_VERSION in kite/version.env: kite-<KITE_VERSION>, e.g. kite-2.3.0-dasred.5
+
+on:
+  pull_request:
+    paths:
+      - kite/**
+      - tools/build-kite.sh
+      - .github/workflows/build-kite.yml
+  push:
+    tags:
+      - "kite-*"
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Publish as a GitHub release (tag kite-<KITE_VERSION>)
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine version
+        id: v
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_RELEASE: ${{ inputs.release }}
+        run: |
+              . kite/version.env
+              tag="kite-$KITE_VERSION"
+              case "$EVENT" in
+                push)
+                  [ "$GITHUB_REF_NAME" = "$tag" ] || { echo "Tag $GITHUB_REF_NAME does not match kite/version.env ($tag)"; exit 1; }
+                  release=true; sign=true ;;
+                workflow_dispatch) release="$INPUT_RELEASE"; sign=true ;;
+                *)                 release=false; sign=false ;;
+              esac
+              echo "tag=$tag" >> "$GITHUB_OUTPUT"
+              echo "version=$KITE_VERSION" >> "$GITHUB_OUTPUT"
+              echo "release=$release" >> "$GITHUB_OUTPUT"
+              echo "sign=$sign" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Signing key
+        if: steps.v.outputs.sign == 'true'
+        env:
+          KEYSTORE: ${{ secrets.KITE_KEYSTORE_BASE64 }}
+        run: |
+              [ -n "$KEYSTORE" ] || { echo "Secret KITE_KEYSTORE_BASE64 is missing"; exit 1; }
+              echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/kite-release.p12"
+              echo "KITE_KEYSTORE=$RUNNER_TEMP/kite-release.p12" >> "$GITHUB_ENV"
+
+      - name: Build APK
+        env:
+          KITE_KEY_ALIAS: ${{ steps.v.outputs.sign == 'true' && secrets.KITE_KEY_ALIAS || '' }}
+          KITE_KEY_PASSWORD: ${{ steps.v.outputs.sign == 'true' && secrets.KITE_KEY_PASSWORD || '' }}
+        run: tools/build-kite.sh
+
+      - name: Result
+        run: |
+              rm -f "$RUNNER_TEMP/kite-release.p12"
+              ls -l out
+              cat out/SHA256SUMS
+
+      - name: Upload artifact
+        if: steps.v.outputs.release != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: kite-${{ steps.v.outputs.version }}
+          path: out/
+          retention-days: 3
+          compression-level: 0
+
+      - name: Publish release
+        if: steps.v.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.v.outputs.tag }}
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+              . kite/version.env
+              {
+                echo "Kite AOS $VERSION for the Blackview Tab90, built from commit $GITHUB_SHA."
+                echo
+                echo "- Upstream: Kite AOS $KITE_TAG ($KITE_REPO)"
+                echo "- Patches: $(ls kite/patches | tr '\n' ' ')"
+                echo "- Flavor foss/mobile, release, arm64 only"
+                echo
+                echo "Install with \`./setup.sh\` – the script downloads this release by itself."
+                echo
+                echo '```'
+                cat out/SHA256SUMS
+                echo '```'
+              } > notes.md
+              gh release create "$TAG" out/* --target "$GITHUB_SHA" --title "Kite $VERSION" --notes-file notes.md

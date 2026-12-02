@@ -1,0 +1,301 @@
+diff --git a/presentation-core-application/src/main/kotlin/presentation/core/application/YahkApplication.kt b/presentation-core-application/src/main/kotlin/presentation/core/application/YahkApplication.kt
+index 5e296c2..182cfac 100644
+--- a/presentation-core-application/src/main/kotlin/presentation/core/application/YahkApplication.kt
++++ b/presentation-core-application/src/main/kotlin/presentation/core/application/YahkApplication.kt
+@@ -17,6 +17,7 @@ import presentation.core.platform.source.connection.DashboardConnectionMonitor
+ import presentation.core.platform.source.diagnostics.CrashRelaunchHandler
+ import presentation.core.platform.source.diagnostics.CrashRelaunchSettingMirror
+ import presentation.core.platform.source.diagnostics.MemoryRecoveryCoordinator
++import presentation.core.platform.source.diagnostics.NativeCrashRecovery
+ import presentation.core.platform.source.power.LockManager
+ import presentation.core.platform.source.receiver.BatteryReceiver
+ import presentation.core.platform.source.scheduler.AutoRebootScheduler
+@@ -98,6 +99,10 @@ public class YahkApplication : Application() {
+         val crashRelaunchSettingMirror: CrashRelaunchSettingMirror by inject()
+         crashRelaunchSettingMirror.start()
+ 
++        // Native crashes bypass the handler above; detect them on the next start and relaunch.
++        val nativeCrashRecovery: NativeCrashRecovery by inject()
++        nativeCrashRecovery.checkPreviousExit()
++
+         // Daily dashboard reload, armed via AlarmManager so it still fires in Doze.
+         val webViewReloadScheduler: WebViewReloadScheduler by inject()
+         webViewReloadScheduler.start()
+diff --git a/presentation-core-platform/src/main/kotlin/presentation/core/platform/source/diagnostics/CrashDiagnosticsStore.kt b/presentation-core-platform/src/main/kotlin/presentation/core/platform/source/diagnostics/CrashDiagnosticsStore.kt
+index f44217d..8c6a246 100644
+--- a/presentation-core-platform/src/main/kotlin/presentation/core/platform/source/diagnostics/CrashDiagnosticsStore.kt
++++ b/presentation-core-platform/src/main/kotlin/presentation/core/platform/source/diagnostics/CrashDiagnosticsStore.kt
+@@ -67,9 +67,46 @@ public class CrashDiagnosticsStore(private val context: Context) {
+     public fun recordCrashAndAllowRelaunch(throwable: Throwable): Boolean {
+         val now = System.currentTimeMillis()
+         writeReport(throwable, now)
++        return recordCrashTime(now)
++    }
++
++    /**
++     * Records a native crash of an earlier process and reports whether a relaunch should be scheduled.
++     *
++     * A native crash (SIGSEGV in a GPU driver, in the WebView, in GeckoView, ...) never reaches the
++     * [Thread.UncaughtExceptionHandler], so it is only discovered when the next process starts.
++     * It shares the rate limiter with [recordCrashAndAllowRelaunch], so a mix of Java and native
++     * crashes still cannot turn into a boot loop.
++     *
++     * @param description Human-readable summary of the exit, written to the report.
++     * @param crashTimestampMillis When the crashed process died.
++     * @return `true` when a relaunch should be scheduled, `false` when the rate limit has tripped.
++     */
++    public fun recordNativeCrashAndAllowRelaunch(description: String, crashTimestampMillis: Long): Boolean {
++        writeReport(crashTimestampMillis) {
++            appendLine("type: native crash")
++            appendLine()
++            appendLine(description)
++        }
++        return recordCrashTime(crashTimestampMillis)
++    }
+ 
++    /**
++     * Timestamp of the newest process exit that was already inspected for a native crash.
++     *
++     * Keeps a native crash from being handled again by every later process start.
++     */
++    public var lastHandledExitTimestamp: Long
++        get() = preferences.getLong(KEY_LAST_HANDLED_EXIT, 0L)
++        set(value) {
++            preferences.edit().putLong(KEY_LAST_HANDLED_EXIT, value).commit()
++        }
++
++    /** Adds [timestampMillis] to the rolling window and returns whether it is still below the limit. */
++    private fun recordCrashTime(timestampMillis: Long): Boolean {
++        val now = System.currentTimeMillis()
+         // Keep only the timestamps still inside the rolling window, then add this crash.
+-        val recent = readTimestamps().filter { now - it < CRASH_WINDOW_MS } + now
++        val recent = readTimestamps().filter { now - it < CRASH_WINDOW_MS } + timestampMillis
+         // commit(), not apply(): the process is about to die and apply()'s background write
+         // may never land, which would reset the limiter and re-enable the boot loop.
+         preferences.edit()
+@@ -115,13 +152,20 @@ public class CrashDiagnosticsStore(private val context: Context) {
+      * would replace a useful crash with a confusing one.
+      */
+     private fun writeReport(throwable: Throwable, timestampMillis: Long) {
++        writeReport(timestampMillis) {
++            appendLine("thread: ${Thread.currentThread().name}")
++            appendLine()
++            appendLine(throwable.stackTraceToString())
++        }
++    }
++
++    /** Writes one report whose body is produced by [body], prefixed with its timestamp. */
++    private fun writeReport(timestampMillis: Long, body: StringBuilder.() -> Unit) {
+         try {
+             val stamp = SimpleDateFormat(FILE_TIMESTAMP_FORMAT, Locale.US).format(Date(timestampMillis))
+             val report = buildString {
+                 appendLine("timestamp: $stamp")
+-                appendLine("thread: ${Thread.currentThread().name}")
+-                appendLine()
+-                appendLine(throwable.stackTraceToString())
++                body()
+             }
+             File(reportDirectory, "crash-$stamp.txt").writeText(report)
+             prune()
+@@ -147,6 +191,7 @@ public class CrashDiagnosticsStore(private val context: Context) {
+         private const val REPORT_DIR = "diagnostics"
+         private const val KEY_CRASH_TIMES = "crash_times"
+         private const val KEY_RELAUNCH_ENABLED = "relaunch_enabled"
++        private const val KEY_LAST_HANDLED_EXIT = "last_handled_exit"
+         private const val FILE_TIMESTAMP_FORMAT = "yyyyMMdd-HHmmss"
+ 
+         /** How many reports are kept on disk before the oldest are dropped. */
+diff --git a/presentation-core-platform/src/main/kotlin/presentation/core/platform/source/diagnostics/CrashRelaunchHandler.kt b/presentation-core-platform/src/main/kotlin/presentation/core/platform/source/diagnostics/CrashRelaunchHandler.kt
+index 848cedb..7e78b0d 100644
+--- a/presentation-core-platform/src/main/kotlin/presentation/core/platform/source/diagnostics/CrashRelaunchHandler.kt
++++ b/presentation-core-platform/src/main/kotlin/presentation/core/platform/source/diagnostics/CrashRelaunchHandler.kt
+@@ -83,22 +83,35 @@ public class CrashRelaunchHandler(
+         }
+     }
+ 
+-    /** Arms a one-shot alarm that re-opens the kiosk shortly after the process dies. */
+-    private fun scheduleRelaunch() {
++    /**
++     * Arms a one-shot alarm that re-opens the kiosk shortly after the process dies.
++     *
++     * @param onlyIfNotRunning When `true`, the receiver skips the relaunch if the kiosk already has
++     *   a running Activity by then (used by [NativeCrashRecovery], whose process may have been
++     *   started for the Activity itself).
++     */
++    internal fun scheduleRelaunch(onlyIfNotRunning: Boolean = false) {
+         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+         val triggerAt = System.currentTimeMillis() + RELAUNCH_DELAY_MS
+         try {
+             // setExactAndAllowWhileIdle: the panel may be idle overnight when it crashes, and an
+             // inexact alarm could be deferred by Doze for a long time.
+-            alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, buildPendingIntent())
++            alarmManager.setExactAndAllowWhileIdle(
++                AlarmManager.RTC_WAKEUP,
++                triggerAt,
++                buildPendingIntent(onlyIfNotRunning),
++            )
+             Log.i(TAG, "Relaunch scheduled in ${RELAUNCH_DELAY_MS}ms")
+         } catch (e: SecurityException) {
+             Log.w(TAG, "Cannot schedule exact alarm for relaunch: ${e.message}")
+         }
+     }
+ 
+-    private fun buildPendingIntent(): PendingIntent {
+-        val intent = Intent(ACTION_RELAUNCH_KIOSK).apply { setPackage(context.packageName) }
++    private fun buildPendingIntent(onlyIfNotRunning: Boolean): PendingIntent {
++        val intent = Intent(ACTION_RELAUNCH_KIOSK).apply {
++            setPackage(context.packageName)
++            putExtra(EXTRA_ONLY_IF_NOT_RUNNING, onlyIfNotRunning)
++        }
+         return PendingIntent.getBroadcast(
+             context,
+             REQUEST_CODE,
+@@ -136,5 +149,11 @@ public class CrashRelaunchHandler(
+          * Received by [KioskRelaunchReceiver].
+          */
+         public const val ACTION_RELAUNCH_KIOSK: String = "presentation.core.platform.ACTION_RELAUNCH_KIOSK"
++
++        /**
++         * Boolean extra on [ACTION_RELAUNCH_KIOSK]: skip the relaunch when the kiosk already has a
++         * running Activity.
++         */
++        public const val EXTRA_ONLY_IF_NOT_RUNNING: String = "presentation.core.platform.EXTRA_ONLY_IF_NOT_RUNNING"
+     }
+ }
+diff --git a/presentation-core-platform/src/main/kotlin/presentation/core/platform/source/receiver/KioskRelaunchReceiver.kt b/presentation-core-platform/src/main/kotlin/presentation/core/platform/source/receiver/KioskRelaunchReceiver.kt
+index 662cee8..e824c01 100644
+--- a/presentation-core-platform/src/main/kotlin/presentation/core/platform/source/receiver/KioskRelaunchReceiver.kt
++++ b/presentation-core-platform/src/main/kotlin/presentation/core/platform/source/receiver/KioskRelaunchReceiver.kt
+@@ -1,5 +1,6 @@
+ package presentation.core.platform.source.receiver
+ 
++import android.app.ActivityManager
+ import android.content.BroadcastReceiver
+ import android.content.Context
+ import android.content.Intent
+@@ -33,6 +34,13 @@ public class KioskRelaunchReceiver : BroadcastReceiver() {
+     override fun onReceive(context: Context, intent: Intent) {
+         if (intent.action != CrashRelaunchHandler.ACTION_RELAUNCH_KIOSK) return
+ 
++        if (intent.getBooleanExtra(CrashRelaunchHandler.EXTRA_ONLY_IF_NOT_RUNNING, false) &&
++            hasRunningActivity(context)
++        ) {
++            Log.i(TAG, "Kiosk is already running; no relaunch needed")
++            return
++        }
++
+         val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
+             ?: context.packageManager.getLeanbackLaunchIntentForPackage(context.packageName)
+ 
+@@ -55,6 +63,17 @@ public class KioskRelaunchReceiver : BroadcastReceiver() {
+         }
+     }
+ 
++    /**
++     * Whether one of the app's tasks still has an Activity, e.g. because Android already started the
++     * kiosk again as the HOME app. Relaunching then would only recreate the running dashboard.
++     */
++    private fun hasRunningActivity(context: Context): Boolean {
++        val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
++        return activityManager.appTasks.any { task ->
++            runCatching { task.taskInfo.topActivity != null }.getOrDefault(false)
++        }
++    }
++
+     private companion object {
+         private const val TAG = "KioskRelaunchReceiver"
+     }
+diff --git a/presentation-core-platform/src/main/kotlin/presentation/core/platform/source/diagnostics/NativeCrashRecovery.kt b/presentation-core-platform/src/main/kotlin/presentation/core/platform/source/diagnostics/NativeCrashRecovery.kt
+new file mode 100644
+index 0000000..4c0a3b6
+--- /dev/null
++++ b/presentation-core-platform/src/main/kotlin/presentation/core/platform/source/diagnostics/NativeCrashRecovery.kt
+@@ -0,0 +1,88 @@
++package presentation.core.platform.source.diagnostics
++
++import android.app.ActivityManager
++import android.app.ApplicationExitInfo
++import android.content.Context
++import android.os.Build
++import android.util.Log
++import androidx.annotation.RequiresApi
++import org.koin.core.annotation.Single
++
++/**
++ * Brings the kiosk back after the previous process died from a **native** crash.
++ *
++ * [CrashRelaunchHandler] only sees Java/Kotlin exceptions. A native crash — a SIGSEGV in the GPU
++ * driver called from the WebView's in-process GPU thread, in the WebView itself or in GeckoView —
++ * kills the process without running any Java code, so no relaunch is scheduled and the panel shows
++ * whatever task is behind the kiosk until somebody touches it.
++ *
++ * The process usually comes back on its own a few seconds later because the sticky foreground
++ * services (MQTT, motion) are restarted by the system. On that start this class reads the exit
++ * reason of the previous process via [ActivityManager.getHistoricalProcessExitReasons] (API 30+)
++ * and, for a recent [ApplicationExitInfo.REASON_CRASH_NATIVE], schedules the same relaunch alarm
++ * as the Java path — with the same user setting and the same rate limiter.
++ *
++ * @param context Application context.
++ * @param store Report log, rate limiter and the marker of the last inspected exit.
++ * @param relaunchHandler Owner of the relaunch alarm.
++ * @see CrashRelaunchHandler
++ */
++@Single
++public class NativeCrashRecovery(
++    private val context: Context,
++    private val store: CrashDiagnosticsStore,
++    private val relaunchHandler: CrashRelaunchHandler,
++) {
++
++    /**
++     * Inspects how the previous main process ended and schedules a relaunch after a native crash.
++     *
++     * Intended to be called once from `Application.onCreate` of the main process. Each exit is
++     * handled at most once; exits older than [CrashDiagnosticsStore.CRASH_WINDOW_MS] are ignored, so
++     * an old crash never reopens the kiosk later.
++     */
++    public fun checkPreviousExit() {
++        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
++        try {
++            handleLastExit()
++        } catch (e: Exception) {
++            // Startup must never fail because of this check.
++            Log.w(TAG, "Could not inspect the previous process exit", e)
++        }
++    }
++
++    @RequiresApi(Build.VERSION_CODES.R)
++    private fun handleLastExit() {
++        val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
++        val lastExit = activityManager
++            .getHistoricalProcessExitReasons(context.packageName, 0, MAX_EXIT_INFOS)
++            .firstOrNull { it.processName == context.packageName }
++            ?: return
++
++        if (lastExit.timestamp <= store.lastHandledExitTimestamp) return
++        store.lastHandledExitTimestamp = lastExit.timestamp
++
++        if (lastExit.reason != ApplicationExitInfo.REASON_CRASH_NATIVE) return
++        if (System.currentTimeMillis() - lastExit.timestamp > CrashDiagnosticsStore.CRASH_WINDOW_MS) {
++            Log.i(TAG, "Native crash at ${lastExit.timestamp} is too old; not relaunching")
++            return
++        }
++
++        val allowRelaunch = store.recordNativeCrashAndAllowRelaunch(lastExit.toString(), lastExit.timestamp)
++        when {
++            !store.isRelaunchEnabled -> Log.i(TAG, "Native crash detected; crash relaunch disabled by user")
++            !allowRelaunch -> Log.w(TAG, "Native crash detected; rate limit reached, not relaunching")
++            else -> {
++                Log.i(TAG, "Native crash of the previous process detected; scheduling relaunch")
++                relaunchHandler.scheduleRelaunch(onlyIfNotRunning = true)
++            }
++        }
++    }
++
++    private companion object {
++        private const val TAG = "NativeCrashRecovery"
++
++        /** Exit records to read; the main process is normally among the newest few. */
++        private const val MAX_EXIT_INFOS = 10
++    }
++}

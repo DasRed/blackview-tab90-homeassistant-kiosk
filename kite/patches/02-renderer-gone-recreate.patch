@@ -1,0 +1,108 @@
+diff --git a/presentation-feature-main/src/main/kotlin/presentation/feature/main/source/webview/KioskEngineState.kt b/presentation-feature-main/src/main/kotlin/presentation/feature/main/source/webview/KioskEngineState.kt
+index 977fe9b..2698586 100644
+--- a/presentation-feature-main/src/main/kotlin/presentation/feature/main/source/webview/KioskEngineState.kt
++++ b/presentation-feature-main/src/main/kotlin/presentation/feature/main/source/webview/KioskEngineState.kt
+@@ -53,6 +53,13 @@ public class KioskEngineState(
+      */
+     public var isError: Boolean by mutableStateOf(false)
+ 
++    /**
++     * Incremented whenever the engine's renderer process died. [KioskWebView] keys the engine on
++     * this value, so each increment disposes the dead WebView and builds a fresh one — a WebView
++     * whose renderer is gone can never render again (reload() on it is a no-op).
++     */
++    public var rendererGeneration: Int by mutableStateOf(0)
++
+     /** The active engine handle — set by whichever engine is mounted. */
+     internal var engine: EngineHandle? = null
+ 
+diff --git a/presentation-feature-main/src/main/kotlin/presentation/feature/main/source/webview/KioskWebView.kt b/presentation-feature-main/src/main/kotlin/presentation/feature/main/source/webview/KioskWebView.kt
+index 3eec878..e117f17 100644
+--- a/presentation-feature-main/src/main/kotlin/presentation/feature/main/source/webview/KioskWebView.kt
++++ b/presentation-feature-main/src/main/kotlin/presentation/feature/main/source/webview/KioskWebView.kt
+@@ -2,6 +2,7 @@ package presentation.feature.main.source.webview
+ 
+ import android.os.Build
+ import androidx.compose.runtime.Composable
++import androidx.compose.runtime.key
+ import androidx.compose.runtime.remember
+ import androidx.compose.ui.Modifier
+ import domain.core.source.model.WebEngineModel
+@@ -43,14 +44,17 @@ public fun KioskWebView(
+     engineType: WebEngineModel,
+     modifier: Modifier = Modifier,
+ ) {
+-    when (engineType) {
+-        WebEngineModel.AndroidWebView -> AndroidWebViewEngine(state, modifier)
+-        // GeckoView's libxul.so requires lutimes (API 26+); fall back to AndroidWebView on
+-        // older devices to prevent a fatal dlopen crash on armeabi-v7a API-25 builds.
+-        WebEngineModel.GeckoView -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+-            GeckoViewEngine(state, modifier)
+-        } else {
+-            AndroidWebViewEngine(state, modifier)
++    // Recreate the engine from scratch after its renderer process died (see rendererGeneration).
++    key(state.rendererGeneration) {
++        when (engineType) {
++            WebEngineModel.AndroidWebView -> AndroidWebViewEngine(state, modifier)
++            // GeckoView's libxul.so requires lutimes (API 26+); fall back to AndroidWebView on
++            // older devices to prevent a fatal dlopen crash on armeabi-v7a API-25 builds.
++            WebEngineModel.GeckoView -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
++                GeckoViewEngine(state, modifier)
++            } else {
++                AndroidWebViewEngine(state, modifier)
++            }
+         }
+     }
+ }
+diff --git a/presentation-feature-main/src/main/kotlin/presentation/feature/main/source/webview/engine/AndroidWebViewEngine.kt b/presentation-feature-main/src/main/kotlin/presentation/feature/main/source/webview/engine/AndroidWebViewEngine.kt
+index 0ebe3e4..3de918c 100644
+--- a/presentation-feature-main/src/main/kotlin/presentation/feature/main/source/webview/engine/AndroidWebViewEngine.kt
++++ b/presentation-feature-main/src/main/kotlin/presentation/feature/main/source/webview/engine/AndroidWebViewEngine.kt
+@@ -4,6 +4,7 @@ import android.net.http.SslError
+ import android.os.Message
+ import android.util.Log
+ import android.view.View
++import android.view.ViewGroup
+ import android.webkit.ConsoleMessage
+ import android.webkit.CookieManager
+ import android.webkit.PermissionRequest
+@@ -321,10 +322,22 @@ internal fun AndroidWebViewEngine(state: KioskEngineState, modifier: Modifier =
+                             view: WebView?,
+                             detail: RenderProcessGoneDetail?,
+                         ): Boolean {
+-                            state.isError = true
+-                            if (BuildConfig.DEBUG) {
+-                                Log.e("AndroidWebViewEngine", "onRenderProcessGone didCrash=${detail?.didCrash()}")
+-                            }
++                            Log.w(
++                                "AndroidWebViewEngine",
++                                "onRenderProcessGone didCrash=${detail?.didCrash()} -> recreating WebView",
++                            )
++                            // This WebView is unusable from now on (it must never be reused, see
++                            // the Android "Handle WebView termination" guide). Bumping the
++                            // generation makes KioskWebView dispose it and build a fresh one that
++                            // loads the dashboard again; otherwise the page stays on the loading
++                            // logo forever, because reload() goes to a dead renderer.
++                            // isError stays untouched: a renderer crash is not a backend outage, and
++                            // reporting one would make the connection monitor pause the fresh WebView.
++                            state.isLoading = false
++                            state.childWebView = null
++                            state.fullscreenView = null
++                            state.engine = null
++                            state.rendererGeneration++
+                             // Return true to indicate we handled the crash gracefully.
+                             return true
+                         }
+@@ -499,6 +512,12 @@ internal fun AndroidWebViewEngine(state: KioskEngineState, modifier: Modifier =
+                     loadUrl(state.url)
+                 }
+             },
++            onRelease = { webView ->
++                // Destroy the WebView when the engine is disposed (renderer gone or engine switch).
++                webView.stopLoading()
++                (webView.parent as? ViewGroup)?.removeView(webView)
++                webView.destroy()
++            },
+             update = { view ->
+                 if (view.url != state.url) {
+                     view.loadUrl(state.url)
