@@ -41,11 +41,16 @@ upstream repo, tag and own version:
 
 Requirements: JDK 21, `git`, `python3` and an Android SDK (`ANDROID_HOME`).
 
+The script reads the signing values from the environment or from `kite.env` if it exists:
+
+```bash
+KITE_KEYSTORE=/path/to/kite-release.p12
+KITE_KEY_ALIAS=kite-release
+KITE_KEY_PASSWORD=…
+```
+
 ```bash
 export ANDROID_HOME=~/Library/Android/sdk
-export KITE_KEYSTORE=/path/to/kite-release.p12
-export KITE_KEY_ALIAS=kite-release
-export KITE_KEY_PASSWORD=…
 tools/build-kite.sh
 ```
 

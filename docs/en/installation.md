@@ -22,8 +22,11 @@ restarted at any time. It recognizes finished steps and still applies everything
 ```bash
 git clone https://github.com/DasRed/blackview-tab90-homeassistant-kiosk.git
 cd blackview-tab90-homeassistant-kiosk
+cp kite.env.example kite.env
 ./setup.sh
 ```
+
+Before the first run, fill in your values in `kite.env`, see below.
 
 The Kite APK is not part of the repository. On the first run the script downloads it from the
 [release](https://github.com/DasRed/blackview-tab90-homeassistant-kiosk/releases) `kite-<version>` into `apk/` and
@@ -32,8 +35,9 @@ verifies the checksum. If a matching APK with its `SHA256SUMS` is already there,
 
 ## kite.env
 
-On the first run the script asks once for the Home Assistant address and the MQTT data and stores them in `kite.env`.
-The file is shared by all tablets and ignored by Git. `kite.env.example` is the template:
+`kite.env` holds the Home Assistant address and the MQTT data. The file is shared by all tablets, ignored by Git and
+never written by any script. If it is missing, or `DASHBOARD_URL` or `MQTT_HOST` is empty, `setup.sh` stops with a
+hint. `kite.env.example` is the template:
 
 | Name            | Default                           | Description                                       |
 |-----------------|-----------------------------------|---------------------------------------------------|
@@ -42,6 +46,8 @@ The file is shared by all tablets and ignored by Git. `kite.env.example` is the 
 | `MQTT_PORT`     | `1883`                            | port of the broker                                |
 | `MQTT_USER`     | empty                             | MQTT user                                         |
 
+Optionally it also holds the signing values for the [Kite build](kite.md#build-it-yourself).
+
 > [!NOTE]
 > The MQTT password never ends up in a file. You enter it directly in Kite in step 6.
 
@@ -49,7 +55,7 @@ The file is shared by all tablets and ignored by Git. `kite.env.example` is the 
 
 | Step | What happens                                                    | Your part                                          |
 |------|-----------------------------------------------------------------|----------------------------------------------------|
-| 1    | check `adb`, download and verify the Kite APK, read `kite.env`   | enter URL and MQTT data once                       |
+| 1    | check `adb`, download and verify the Kite APK, read `kite.env`   | –                                                  |
 | 2    | detect and check the tablet (device, firmware, battery, accounts) | developer options and USB debugging on, confirm the prompt |
 | 3    | remove 118 apps, offer to remove apps you installed              | answer the question about additional apps          |
 | 4    | install Kite                                                    | –                                                  |

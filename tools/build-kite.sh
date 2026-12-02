@@ -6,6 +6,7 @@
 #  flavor foss/mobile, release, arm64 only, versionName KITE_VERSION.
 #
 #  Signing (optional): without a key the APK stays unsigned (fine for a test build).
+#  The values come from the environment or from kite.env (loaded if present).
 #    KITE_KEYSTORE      PKCS12 keystore file
 #    KITE_KEY_ALIAS     key alias
 #    KITE_KEY_PASSWORD  password of keystore and key
@@ -23,6 +24,12 @@ cd "$(dirname "$0")/.."
 ROOT=$(pwd)
 # shellcheck disable=SC1091
 . "$ROOT/kite/version.env"
+if [ -f "$ROOT/kite.env" ]; then
+  set -a
+  # shellcheck disable=SC1091
+  . "$ROOT/kite.env"
+  set +a
+fi
 OUT="${OUT:-$ROOT/out}"
 WORK="${WORK:-$ROOT/.cache/kite-src}"
 APK_NAME="kite-aos-$KITE_VERSION-arm64.apk"

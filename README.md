@@ -19,11 +19,12 @@ through Homebrew.
 ```bash
 git clone https://github.com/DasRed/blackview-tab90-homeassistant-kiosk.git
 cd blackview-tab90-homeassistant-kiosk
+cp kite.env.example kite.env   # then fill in your values
 ./setup.sh
 ```
 
 The script downloads the Kite APK from the [releases](https://github.com/DasRed/blackview-tab90-homeassistant-kiosk/releases),
-asks once for the Home Assistant URL and MQTT data (`kite.env`) and guides through seven steps: prerequisites, connect
+reads the Home Assistant URL and MQTT data from `kite.env` (copy `kite.env.example`) and guides through seven steps: prerequisites, connect
 the tablet, remove apps, install Kite, system settings, set up Kite and a final reboot test. It can be run again at
 any time.
 

@@ -32,7 +32,7 @@ CONFIG_DEVICE="/sdcard/Download/kite-config.json"
 LAUNCHER="com.blackview.launcher"
 # Packages that must stay (older versions of the list removed them)
 KEEP_APPS="com.google.android.apps.wellbeing com.google.android.sdksandbox"
-ENV_FILE="$ROOT/kite.env"            # dashboard URL and MQTT data, shared by all tablets
+ENV_FILE="$ROOT/kite.env"            # dashboard URL and MQTT data, shared by all tablets (see kite.env.example)
 APPS="$ROOT/src/removed-apps.txt"
 LOGDIR="$ROOT/logs"
 mkdir -p "$LOGDIR" "$ROOT/apk"
@@ -109,18 +109,11 @@ prerequisites() {
   apk_ok || fail "Checksum of the Kite APK does not match (apk/SHA256SUMS)."
   ok "Kite AOS $KITE_VERSION is ready"
 
-  # Settings shared by all tablets (asked once, then read from kite.env)
+  # Settings shared by all tablets (kite.env, never written by this script)
+  [ -f "$ENV_FILE" ] || fail "kite.env is missing: cp kite.env.example kite.env and fill in your values."
   # shellcheck disable=SC1090
-  [ -f "$ENV_FILE" ] && . "$ENV_FILE"
-  if [ -z "${DASHBOARD_URL:-}" ] || [ -z "${MQTT_HOST:-}" ]; then
-    info "One-time settings (stored in kite.env, without password):"
-    input DASHBOARD_URL "Home Assistant URL" "${DASHBOARD_URL:-http://homeassistant.local:8123}"
-    input MQTT_HOST     "MQTT broker (host/IP)" "${MQTT_HOST:-homeassistant.local}"
-    input MQTT_PORT     "MQTT port" "${MQTT_PORT:-1883}"
-    input MQTT_USER     "MQTT user" "${MQTT_USER:-}"
-    printf 'DASHBOARD_URL=%q\nMQTT_HOST=%q\nMQTT_PORT=%q\nMQTT_USER=%q\n' \
-      "$DASHBOARD_URL" "$MQTT_HOST" "$MQTT_PORT" "$MQTT_USER" > "$ENV_FILE"
-  fi
+  . "$ENV_FILE"
+  [ -n "${DASHBOARD_URL:-}" ] && [ -n "${MQTT_HOST:-}" ] || fail "DASHBOARD_URL and MQTT_HOST must be set in kite.env."
   ok "Dashboard: $DASHBOARD_URL · MQTT: ${MQTT_USER:+$MQTT_USER@}$MQTT_HOST:${MQTT_PORT:-1883}"
 }
 

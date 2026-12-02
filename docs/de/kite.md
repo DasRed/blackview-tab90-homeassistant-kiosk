@@ -42,11 +42,16 @@ baut nur für `arm64-v8a` und erzeugt den Release-Build der Variante `foss`/`mob
 
 Voraussetzungen: JDK 21, `git`, `python3` und ein Android-SDK (`ANDROID_HOME`).
 
+Die Werte zum Signieren liest das Skript aus der Umgebung oder aus `kite.env`, falls vorhanden:
+
+```bash
+KITE_KEYSTORE=/pfad/zu/kite-release.p12
+KITE_KEY_ALIAS=kite-release
+KITE_KEY_PASSWORD=…
+```
+
 ```bash
 export ANDROID_HOME=~/Library/Android/sdk
-export KITE_KEYSTORE=/pfad/zu/kite-release.p12
-export KITE_KEY_ALIAS=kite-release
-export KITE_KEY_PASSWORD=…
 tools/build-kite.sh
 ```
 
